@@ -1,1 +1,30 @@
+# Virtual environment
+venv/
+.venv/
+
+# Python cache
+__pycache__/
 *.pyc
+
+# IDE files
+.vscode/
+.idea/
+
+# Test cache
+.pytest_cache/
+
+# Coverage
+.coverage
+
+# Project specific folders
+data/
+downloaded_data/
+results/
+test_images/
+
+# Temp files
+*.tmp
+*.log
+
+# Other
+.kiro
