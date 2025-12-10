@@ -28,3 +28,11 @@ test_images/
 
 # Other
 .kiro
+
+# models
+
+models/*.pth
+models/best_model.pth
+models/crop_disease_model.pth
+
+
