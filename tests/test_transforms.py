@@ -188,7 +188,7 @@ def test_transform_real_disease_image():
     transformer = ImageTransformer(target_size=(224, 224))
     
     # Load the real image
-    image_path = "data/rice_leaf_diseases/Bacterial leaf blight/DSC_0365.JPG"
+    image_path = r"C:\Users\nakka\Documents\puneeth folder\PUNEETH WORK\AI & DS\all in one notes\final all in one\internships\infosys\project\experiments\cnn\cnn-pytorch-me\data\Brown spot\DSC_0100.jpg"
     
     # Check if file exists
     assert os.path.exists(image_path), f"Image file not found: {image_path}"

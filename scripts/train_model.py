@@ -198,7 +198,8 @@ def train_model():
     
     # Load dataset
     print("\nLoading dataset...")
-    dataset_path = base_dir / 'data' / 'rice_leaf_diseases'
+    dataset_path = base_dir / 'data'
+    #dataset_path = r"C:\Users\nakka\Documents\puneeth folder\PUNEETH WORK\AI & DS\all in one notes\final all in one\internships\infosys\project\dataset\rice\archive"
     
     # Create ImageTransformer
     image_transformer = get_image_transformer(config)

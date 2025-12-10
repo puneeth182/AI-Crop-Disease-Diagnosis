@@ -1,0 +1,9 @@
+image_name,predicted_class,confidence,meets_threshold,success,error
+Bacterial_leaf_blight_1.JPG,Brown spot,1.0000,True,True,
+Bacterial_leaf_blight_2.jpg,Brown spot,1.0000,True,True,
+Brown_spot_1.jpg,Brown spot,1.0000,True,True,
+Brown_spot_2.jpg,Brown spot,1.0000,True,True,
+Leaf_smut_1.JPG,Brown spot,1.0000,True,True,
+Leaf_smut_2.JPG,Brown spot,1.0000,True,True,
+test_images_1.JPG,Brown spot,1.0000,True,True,
+test_images_2.jpg,Brown spot,1.0000,True,True,

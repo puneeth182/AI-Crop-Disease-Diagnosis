@@ -15,7 +15,7 @@ def prepare_test_data():
     
     # Define paths
     base_dir = Path(__file__).parent.parent
-    source_dir = base_dir / 'data' / 'rice_leaf_diseases'
+    source_dir = base_dir / 'data'
     test_dir = base_dir / 'data' / 'test_images'
     
     # Create test directory
