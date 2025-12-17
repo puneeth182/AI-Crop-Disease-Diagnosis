@@ -3,6 +3,11 @@ CNN Model for Crop Disease Classification
 
 This module implements a Convolutional Neural Network for classifying
 crop diseases from leaf images using PyTorch.
+
+SOLID Principles Applied:
+- SRP: Single responsibility - CNN model architecture definition
+- OCP: Model architecture can be extended without modifying existing code
+- LSP: Inherits from nn.Module and properly implements forward method
 """
 
 import torch
@@ -14,6 +19,9 @@ class CropDiseaseClassifier(nn.Module):
     """
     Convolutional Neural Network for crop disease classification.
     
+    This class defines the CNN architecture following the Single Responsibility
+    Principle - it focuses solely on defining the model structure and forward pass.
+    
     Architecture:
     - 3 Convolutional blocks with increasing depth (32 -> 64 -> 128 channels)
     - Each block contains 2 Conv2d layers, ReLU activations, MaxPool2d, and Dropout
@@ -22,6 +30,11 @@ class CropDiseaseClassifier(nn.Module):
     
     Args:
         num_classes (int): Number of disease classes to predict
+        
+    SOLID Principles:
+    - SRP: Single responsibility - model architecture definition
+    - OCP: Can be extended through inheritance for different architectures
+    - LSP: Properly substitutable for nn.Module
     """
     
     def __init__(self, num_classes: int):

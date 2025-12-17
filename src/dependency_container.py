@@ -1,0 +1,229 @@
+"""
+Dependency Injection Container
+
+This module provides a centralized location for creating and wiring
+all application dependencies, implementing the Composition Root pattern.
+
+SOLID Principles Applied:
+- DIP: All dependencies are created and injected here
+- SRP: Single responsibility - dependency construction and wiring
+- OCP: New dependencies can be added without modifying existing code
+"""
+
+import os
+from typing import Optional
+
+from .database.sqlite_database import SQLiteDatabase
+from .database.user_repository import UserRepository
+from .auth.password_hasher import BcryptPasswordHasher
+from .auth.session_manager import SessionManager
+from .auth.authentication_manager import AuthenticationManager
+from .prediction import DiseasePredictor
+from .upload.upload_handler import create_default_upload_handler
+
+
+class DependencyContainer:
+    """
+    Dependency Injection Container (Composition Root).
+    
+    This class is responsible for creating and wiring all application
+    dependencies. It follows the Dependency Inversion Principle by
+    ensuring that high-level modules receive their dependencies rather
+    than creating them.
+    
+    This is the ONLY place in the application where concrete implementations
+    are instantiated and wired together. All other code depends on abstractions.
+    
+    SOLID Principles:
+    - SRP: Single responsibility - dependency management
+    - DIP: Composition root for dependency injection
+    - OCP: New dependencies can be added as needed
+    """
+    
+    def __init__(
+        self,
+        db_path: str = "data/users.db",
+        model_path: str = "data/best_model.pth",
+        class_config_path: str = "config/class_names.json",
+        legacy_users_json: str = "data/users.json"
+    ):
+        """
+        Initialize dependency container with configuration.
+        
+        Args:
+            db_path: Path to SQLite database file
+            model_path: Path to trained model file
+            class_config_path: Path to class names configuration
+            legacy_users_json: Path to legacy JSON user file (for migration)
+        """
+        self.db_path = db_path
+        self.model_path = model_path
+        self.class_config_path = class_config_path
+        self.legacy_users_json = legacy_users_json
+        
+        # Cached instances (singleton pattern for services)
+        self._database: Optional[SQLiteDatabase] = None
+        self._user_repository: Optional[UserRepository] = None
+        self._password_hasher: Optional[BcryptPasswordHasher] = None
+        self._session_manager: Optional[SessionManager] = None
+        self._auth_manager: Optional[AuthenticationManager] = None
+        self._predictor: Optional[DiseasePredictor] = None
+        self._upload_handler = None
+    
+    def get_database(self) -> SQLiteDatabase:
+        """
+        Get SQLite database instance (singleton).
+        
+        Returns:
+            SQLiteDatabase: Database connection
+        """
+        if self._database is None:
+            self._database = SQLiteDatabase(self.db_path)
+            self._database.connect()
+            self._database.initialize_schema()
+        return self._database
+    
+    def get_user_repository(self) -> UserRepository:
+        """
+        Get user repository instance (singleton).
+        
+        Demonstrates DIP: UserRepository depends on IDatabaseConnection,
+        not SQLiteDatabase specifically.
+        
+        Returns:
+            UserRepository: User data repository
+        """
+        if self._user_repository is None:
+            database = self.get_database()
+            self._user_repository = UserRepository(database)
+            
+            # Migrate from legacy JSON if exists
+            if os.path.exists(self.legacy_users_json):
+                migrated_count = self._user_repository.migrate_from_json(
+                    self.legacy_users_json
+                )
+                if migrated_count > 0:
+                    print(f"Migrated {migrated_count} users from JSON to SQLite")
+        
+        return self._user_repository
+    
+    def get_password_hasher(self) -> BcryptPasswordHasher:
+        """
+        Get password hasher instance (singleton).
+        
+        Returns:
+            BcryptPasswordHasher: Password hashing service
+        """
+        if self._password_hasher is None:
+            self._password_hasher = BcryptPasswordHasher(rounds=12)
+        return self._password_hasher
+    
+    def get_session_manager(self) -> SessionManager:
+        """
+        Get session manager instance (singleton).
+        
+        Returns:
+            SessionManager: Session management service
+        """
+        if self._session_manager is None:
+            self._session_manager = SessionManager()
+        return self._session_manager
+    
+    def get_auth_manager(self) -> AuthenticationManager:
+        """
+        Get authentication manager instance (singleton).
+        
+        Demonstrates DIP: AuthenticationManager receives its dependencies
+        through constructor injection rather than creating them.
+        
+        Returns:
+            AuthenticationManager: Authentication service
+        """
+        if self._auth_manager is None:
+            user_repository = self.get_user_repository()
+            password_hasher = self.get_password_hasher()
+            session_manager = self.get_session_manager()
+            
+            # Inject dependencies (DIP in action!)
+            self._auth_manager = AuthenticationManager(
+                user_repository=user_repository,
+                password_hasher=password_hasher,
+                session_manager=session_manager
+            )
+            
+            # Create default admin user if no users exist
+            if not user_repository.user_exists("admin"):
+                try:
+                    self._auth_manager.register_user("admin", "admin123")
+                    print("Created default admin user: admin/admin123")
+                except Exception as exc:
+                    print(f"Failed to create default admin: {exc}")
+        
+        return self._auth_manager
+    
+    def get_predictor(self) -> DiseasePredictor:
+        """
+        Get disease predictor instance (singleton).
+        
+        Returns:
+            DiseasePredictor: Disease prediction service
+            
+        Raises:
+            Exception: If model cannot be loaded
+        """
+        if self._predictor is None:
+            import json
+            
+            # Load class mapping from config
+            with open(self.class_config_path, 'r') as f:
+                class_config = json.load(f)
+                # Use first 3 classes (matching model output size)
+                class_mapping = {
+                    i: name for i, name in enumerate(class_config['classes'][:3])
+                }
+            
+            self._predictor = DiseasePredictor(
+                model_path=self.model_path,
+                class_mapping=class_mapping
+            )
+        
+        return self._predictor
+    
+    def get_upload_handler(self):
+        """
+        Get upload handler instance (singleton).
+        
+        Returns:
+            UploadHandler: File upload handler with validators
+        """
+        if self._upload_handler is None:
+            self._upload_handler = create_default_upload_handler()
+        return self._upload_handler
+    
+    def cleanup(self):
+        """
+        Cleanup resources (disconnect database, etc.).
+        
+        Should be called when application shuts down.
+        """
+        if self._database:
+            self._database.disconnect()
+
+
+# Global container instance (singleton)
+_container: Optional[DependencyContainer] = None
+
+
+def get_container() -> DependencyContainer:
+    """
+    Get the global dependency container instance.
+    
+    This ensures a single container is used throughout the application.
+    
+    Returns:
+        DependencyContainer: Global container instance
+    """
+    global _container
+    if _container is None:
+        _container = DependencyContainer()
+    return _container
