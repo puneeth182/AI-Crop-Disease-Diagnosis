@@ -18,7 +18,6 @@ from .database.user_repository import UserRepository
 from .auth.password_hasher import BcryptPasswordHasher
 from .auth.session_manager import SessionManager
 from .auth.authentication_manager import AuthenticationManager
-from .prediction import DiseasePredictor
 from .upload.upload_handler import create_default_upload_handler
 
 
@@ -67,8 +66,15 @@ class DependencyContainer:
         self._password_hasher: Optional[BcryptPasswordHasher] = None
         self._session_manager: Optional[SessionManager] = None
         self._auth_manager: Optional[AuthenticationManager] = None
-        self._predictor: Optional[DiseasePredictor] = None
+        self._predictor = None
         self._upload_handler = None
+        
+        # Cached UI presenters
+        self._login_presenter = None
+        self._registration_presenter = None
+        self._diagnosis_presenter = None
+        self._home_presenter = None
+        self._navigation_presenter = None
     
     def get_database(self) -> SQLiteDatabase:
         """
@@ -161,18 +167,24 @@ class DependencyContainer:
         
         return self._auth_manager
     
-    def get_predictor(self) -> DiseasePredictor:
+    def get_predictor(self):
         """
         Get disease predictor instance (singleton).
         
+        Demonstrates SOLID principles:
+        - DIP: Returns IPredictor interface, not concrete type
+        - SRP: Model loading separated from prediction
+        
         Returns:
-            DiseasePredictor: Disease prediction service
+            IPredictor: Disease prediction service
             
         Raises:
             Exception: If model cannot be loaded
         """
         if self._predictor is None:
             import json
+            import torch
+            from .prediction import TorchModelLoader, DiseasePredictor
             
             # Load class mapping from config
             with open(self.class_config_path, 'r') as f:
@@ -182,9 +194,19 @@ class DependencyContainer:
                     i: name for i, name in enumerate(class_config['classes'][:3])
                 }
             
-            self._predictor = DiseasePredictor(
+            # Create model loader (SRP - separate concern)
+            device = torch.device("cpu")
+            model_loader = TorchModelLoader(
                 model_path=self.model_path,
-                class_mapping=class_mapping
+                num_classes=len(class_mapping),
+                device=device
+            )
+            
+            # Create predictor with injected loader (DIP)
+            self._predictor = DiseasePredictor(
+                model_loader=model_loader,
+                class_mapping=class_mapping,
+                device=device
             )
         
         return self._predictor
@@ -199,6 +221,61 @@ class DependencyContainer:
         if self._upload_handler is None:
             self._upload_handler = create_default_upload_handler()
         return self._upload_handler
+    
+    # UI Presenter Factory Methods
+    
+    def get_login_presenter(self):
+        """Get login presenter instance."""
+        if self._login_presenter is None:
+            from .ui_presenters import LoginPresenter
+            self._login_presenter = LoginPresenter(
+                auth_manager=self.get_auth_manager()
+            )
+        return self._login_presenter
+    
+    def get_registration_presenter(self):
+        """Get registration presenter instance."""
+        if self._registration_presenter is None:
+            from .ui_presenters import RegistrationPresenter
+            self._registration_presenter = RegistrationPresenter(
+                auth_manager=self.get_auth_manager()
+            )
+        return self._registration_presenter
+    
+    def get_diagnosis_presenter(self, model_load_error=None):
+        """Get diagnosis presenter instance."""
+        # Don't cache this one as it depends on model_load_error
+        from .ui_presenters import DiagnosisPresenter
+        
+        predictor = None
+        if model_load_error is None:
+            try:
+                predictor = self.get_predictor()
+            except Exception as e:
+                model_load_error = e
+        
+        return DiagnosisPresenter(
+            auth_manager=self.get_auth_manager(),
+            predictor=predictor,
+            upload_handler=self.get_upload_handler(),
+            model_load_error=model_load_error
+        )
+    
+    def get_home_presenter(self):
+        """Get home presenter instance."""
+        if self._home_presenter is None:
+            from .ui_presenters import HomePresenter
+            self._home_presenter = HomePresenter()
+        return self._home_presenter
+    
+    def get_navigation_presenter(self):
+        """Get navigation presenter instance."""
+        if self._navigation_presenter is None:
+            from .ui_presenters import NavigationPresenter
+            self._navigation_presenter = NavigationPresenter(
+                auth_manager=self.get_auth_manager()
+            )
+        return self._navigation_presenter
     
     def cleanup(self):
         """
