@@ -18,6 +18,7 @@ from typing import Optional
 from .prediction_interfaces import IPredictor
 from .auth.authentication_manager import AuthenticationManager
 from .upload.upload_handler import UploadHandler
+from .chatbot_component import BotpressChat
 from .errors import (
     AuthError,
     UploadError,
@@ -245,6 +246,9 @@ class DiagnosisPresenter:
         
         # Display analysis results
         self._display_results()
+        
+        # Render chatbot widget at bottom-right
+        self._render_chatbot()
     
     def _handle_upload(self, uploaded_file) -> None:
         """
@@ -354,6 +358,17 @@ class DiagnosisPresenter:
                 st.success("✅ High confidence prediction", icon="✅")
         
         st.markdown("<br>", unsafe_allow_html=True)
+    
+    def _render_chatbot(self) -> None:
+        """
+        Render Botpress chatbot widget at bottom-right corner.
+        
+        The chatbot provides assistance and answers questions about
+        crop diseases and the diagnosis process.
+        """
+        # Initialize and render chatbot using new config script
+        chatbot = BotpressChat()
+        chatbot.render()
 
 
 class HomePresenter:
