@@ -26,6 +26,7 @@ from .errors import (
     map_error_to_user_message,
     log_error
 )
+from .pdf_report_generator import PDFReportGenerator
 
 
 class ErrorHandler:
@@ -246,9 +247,6 @@ class DiagnosisPresenter:
         
         # Display analysis results
         self._display_results()
-        
-        # Render chatbot widget at bottom-right
-        self._render_chatbot()
     
     def _handle_upload(self, uploaded_file) -> None:
         """
@@ -301,10 +299,30 @@ class DiagnosisPresenter:
         st.markdown("---")
         st.markdown("### 📊 Analysis Results")
         
-        # Clear history button
-        col_a, col_b = st.columns([3, 1])
+        # Action buttons row: Download Full History + Clear All
+        col_a, col_b, col_c = st.columns([2, 1.2, 1])
+        
         with col_b:
-            if st.button("🗑️ Clear All", use_container_width=True):
+            # Download Full History PDF button
+            if len(st.session_state.analysis_history) >= 1:
+                try:
+                    pdf_generator = PDFReportGenerator()
+                    pdf_bytes, pdf_filename = pdf_generator.generate_full_history_report(
+                        st.session_state.analysis_history
+                    )
+                    st.download_button(
+                        label="📥 Full History PDF",
+                        data=pdf_bytes,
+                        file_name=pdf_filename,
+                        mime="application/pdf",
+                        key="download_full_history_btn",
+                        use_container_width=True
+                    )
+                except Exception as e:
+                    st.error(f"Error preparing full history PDF: {str(e)}")
+        
+        with col_c:
+            if st.button("🗑️ Clear All", use_container_width=True, key="clear_all_btn"):
                 st.session_state.analysis_history = []
                 st.rerun()
         
@@ -356,19 +374,39 @@ class DiagnosisPresenter:
                 st.warning("⚠️ Low confidence - consider re-uploading", icon="⚠️")
             else:
                 st.success("✅ High confidence prediction", icon="✅")
+            
+            # PDF Download Button - Generate and download in one click
+            analysis_num = len(st.session_state.analysis_history) - idx
+            
+            try:
+                pdf_generator = PDFReportGenerator()
+                pdf_bytes, pdf_filename = pdf_generator.generate_report(
+                    filename=item['filename'],
+                    disease=item['disease'],
+                    confidence=item['confidence'],
+                    image=item['image']
+                )
+                
+                # Single button for download (generates PDF on-the-fly)
+                st.download_button(
+                    label="📥 Download PDF Report",
+                    data=pdf_bytes,
+                    file_name=pdf_filename,
+                    mime="application/pdf",
+                    key=f"download_pdf_btn_{analysis_num}",
+                    use_container_width=True
+                )
+            except Exception as e:
+                st.error(f"Error preparing PDF: {str(e)}")
         
         st.markdown("<br>", unsafe_allow_html=True)
     
     def _render_chatbot(self) -> None:
         """
-        Render Botpress chatbot widget at bottom-right corner.
-        
-        The chatbot provides assistance and answers questions about
-        crop diseases and the diagnosis process.
+        Legacy method for floating chatbot.
+        In the current version, the chatbot is rendered in the sidebar navigation.
         """
-        # Initialize and render chatbot using new config script
-        chatbot = BotpressChat()
-        chatbot.render()
+        pass
 
 
 class HomePresenter:
@@ -429,15 +467,28 @@ class NavigationPresenter:
         
         if session and session.is_authenticated:
             # Authenticated navigation
-            st.sidebar.success(f"Logged in as: {session.username}")
+            # User info and Logout at top
+            col1, col2 = st.sidebar.columns([2, 1])
+            with col1:
+                st.success(f"👤 {session.username}")
+            with col2:
+                if st.button("Logout", key="logout_btn", use_container_width=True):
+                    self.auth_manager.logout()
+                    st.rerun()
+            
+            st.sidebar.markdown("---")
+            
+            # Navigation options
             page = st.sidebar.radio(
                 "Go to",
                 options=["Home", "Diagnosis"],
                 index=1,
             )
-            if st.sidebar.button("Logout"):
-                self.auth_manager.logout()
-                st.rerun()
+            
+            # Chatbot in sidebar (always visible for authenticated users)
+            chatbot = BotpressChat()
+            chatbot.render_sidebar()
+            
         else:
             # Unauthenticated navigation
             page = st.sidebar.radio(
@@ -447,3 +498,4 @@ class NavigationPresenter:
             )
         
         return page
+

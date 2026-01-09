@@ -1,7 +1,13 @@
 {
   "classes": [
-    "Bacterial leaf blight",
-    "Brown spot",
-    "Leaf smut"
+    "Ascochyta blight",
+    "Bacterial Leaf Blight",
+    "Brown Spot",
+    "DOWNY_MILDEW_LEAF",
+    "Healthy Rice Leaf",
+    "LEAFMINNER_LEAF",
+    "Leaf scald",
+    "Sheath Blight",
+    "powdery mildew"
   ]
 }

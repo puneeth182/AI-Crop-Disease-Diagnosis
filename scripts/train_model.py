@@ -1,12 +1,15 @@
 """
-Training script for the Crop Disease Classifier.
+Training script for the Crop Disease Classifier using ResNet18.
 
-This script trains the CNN model on the rice leaf diseases dataset with:
-- Train/validation split
-- Data augmentation
-- Learning rate scheduling
-- Model checkpointing
-- Training metrics visualization
+This script trains a ResNet18 model with transfer learning on the crop disease dataset.
+All hyperparameters are controlled from config/model_config.json.
+
+Features:
+- ResNet18 with pretrained weights (transfer learning)
+- Frozen feature extractor, trainable classifier
+- Data augmentation for training
+- Classification report and confusion matrix
+- Training curves visualization
 """
 
 import sys
@@ -19,153 +22,163 @@ from datetime import datetime
 import torch
 import torch.nn as nn
 import torch.optim as optim
-from torch.utils.data import Dataset, DataLoader, random_split
-from PIL import Image
+from torch.utils.data import DataLoader
+from torchvision import datasets, transforms, models
 import matplotlib.pyplot as plt
+from sklearn.metrics import classification_report
+import numpy as np
 
 # Add src to path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-from src.model import CropDiseaseClassifier
-from src.transforms import ImageTransformer
 
-
-class RiceLeafDataset(Dataset):
-    """Dataset class for rice leaf disease images."""
+def load_config():
+    """Load configuration from model_config.json."""
+    base_dir = Path(__file__).parent.parent
+    config_path = base_dir / 'config' / 'model_config.json'
     
-    def __init__(self, root_dir, transform=None):
-        """
-        Args:
-            root_dir (str): Directory with disease class subdirectories
-            transform (callable, optional): Optional transform to be applied on images
-        """
-        self.root_dir = Path(root_dir)
-        self.transform = transform
-        
-        # Get class names from subdirectories
-        self.classes = sorted([d.name for d in self.root_dir.iterdir() if d.is_dir()])
-        self.class_to_idx = {cls_name: idx for idx, cls_name in enumerate(self.classes)}
-        
-        # Collect all image paths and labels
-        self.samples = []
-        for class_name in self.classes:
-            class_dir = self.root_dir / class_name
-            for img_path in class_dir.glob('*.jpg'):
-                self.samples.append((img_path, self.class_to_idx[class_name]))
-            for img_path in class_dir.glob('*.JPG'):
-                self.samples.append((img_path, self.class_to_idx[class_name]))
+    with open(config_path, 'r') as f:
+        config = json.load(f)
     
-    def __len__(self):
-        return len(self.samples)
-    
-    def __getitem__(self, idx):
-        img_path, label = self.samples[idx]
-        
-        # Load image
-        image = Image.open(img_path).convert('RGB')
-        
-        # Apply transforms
-        if self.transform:
-            image = self.transform(image)
-        
-        return image, label
+    return config, base_dir
 
 
-def get_image_transformer(config):
-    """Get ImageTransformer instance from config."""
+def get_data_transforms(image_size, mean, std):
+    """Create data transforms for training and validation/testing."""
     
-    input_size = tuple(config['model']['input_size'])
-    mean = config['preprocessing']['mean']
-    std = config['preprocessing']['std']
+    train_transforms = transforms.Compose([
+        transforms.Resize((image_size, image_size)),
+        transforms.RandomHorizontalFlip(),
+        transforms.RandomRotation(15),
+        transforms.ColorJitter(brightness=0.2, contrast=0.2),
+        transforms.ToTensor(),
+        transforms.Normalize(mean=mean, std=std)
+    ])
     
-    return ImageTransformer(
-        target_size=input_size,
-        mean=mean,
-        std=std
-    )
+    valid_test_transforms = transforms.Compose([
+        transforms.Resize((image_size, image_size)),
+        transforms.ToTensor(),
+        transforms.Normalize(mean=mean, std=std)
+    ])
+    
+    return train_transforms, valid_test_transforms
 
 
-def train_epoch(model, dataloader, criterion, optimizer, device):
+def create_model(num_classes, device):
+    """Create ResNet18 model with transfer learning."""
+    
+    print("Loading ResNet18 with pretrained weights...")
+    model = models.resnet18(weights=models.ResNet18_Weights.IMAGENET1K_V1)
+    
+    # Freeze all feature extractor layers
+    for param in model.parameters():
+        param.requires_grad = False
+    
+    # Replace the final fully connected layer
+    num_features = model.fc.in_features
+    model.fc = nn.Linear(num_features, num_classes)
+    
+    model = model.to(device)
+    
+    # Count trainable parameters
+    trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    total_params = sum(p.numel() for p in model.parameters())
+    print(f"Trainable parameters: {trainable_params:,} / {total_params:,}")
+    
+    return model
+
+
+def train_epoch(model, dataloader, criterion, optimizer, device, dataset_size):
     """Train for one epoch."""
     model.train()
     running_loss = 0.0
-    correct = 0
-    total = 0
+    running_corrects = 0
     
-    for inputs, labels in dataloader:
-        inputs, labels = inputs.to(device), labels.to(device)
+    for images, labels in dataloader:
+        images = images.to(device)
+        labels = labels.to(device)
         
-        # Zero gradients
         optimizer.zero_grad()
-        
-        # Forward pass
-        outputs = model(inputs)
+        outputs = model(images)
         loss = criterion(outputs, labels)
-        
-        # Backward pass and optimize
         loss.backward()
         optimizer.step()
         
-        # Statistics
-        running_loss += loss.item() * inputs.size(0)
-        _, predicted = torch.max(outputs, 1)
-        total += labels.size(0)
-        correct += (predicted == labels).sum().item()
+        _, preds = torch.max(outputs, 1)
+        running_loss += loss.item() * images.size(0)
+        running_corrects += torch.sum(preds == labels.data)
     
-    epoch_loss = running_loss / total
-    epoch_acc = correct / total
+    epoch_loss = running_loss / dataset_size
+    epoch_acc = running_corrects.double() / dataset_size
     
-    return epoch_loss, epoch_acc
+    return epoch_loss, epoch_acc.item()
 
 
-def validate(model, dataloader, criterion, device):
+def validate(model, dataloader, criterion, device, dataset_size):
     """Validate the model."""
     model.eval()
     running_loss = 0.0
-    correct = 0
-    total = 0
+    running_corrects = 0
     
     with torch.no_grad():
-        for inputs, labels in dataloader:
-            inputs, labels = inputs.to(device), labels.to(device)
+        for images, labels in dataloader:
+            images = images.to(device)
+            labels = labels.to(device)
             
-            # Forward pass
-            outputs = model(inputs)
+            outputs = model(images)
             loss = criterion(outputs, labels)
             
-            # Statistics
-            running_loss += loss.item() * inputs.size(0)
-            _, predicted = torch.max(outputs, 1)
-            total += labels.size(0)
-            correct += (predicted == labels).sum().item()
+            _, preds = torch.max(outputs, 1)
+            running_loss += loss.item() * images.size(0)
+            running_corrects += torch.sum(preds == labels.data)
     
-    epoch_loss = running_loss / total
-    epoch_acc = correct / total
+    epoch_loss = running_loss / dataset_size
+    epoch_acc = running_corrects.double() / dataset_size
     
-    return epoch_loss, epoch_acc
+    return epoch_loss, epoch_acc.item()
 
 
-def plot_training_history(history, save_path):
+def test_model(model, dataloader, class_names, device):
+    """Test the model and print classification report."""
+    model.eval()
+    y_true, y_pred = [], []
+    
+    with torch.no_grad():
+        for images, labels in dataloader:
+            images = images.to(device)
+            outputs = model(images)
+            _, preds = torch.max(outputs, 1)
+            
+            y_true.extend(labels.numpy())
+            y_pred.extend(preds.cpu().numpy())
+    
+    print("\n📊 Test Classification Report:")
+    print(classification_report(y_true, y_pred, target_names=class_names, zero_division=0))
+    
+    return y_true, y_pred
+
+
+def plot_training_history(train_losses, valid_losses, train_accs, valid_accs, save_path):
     """Plot and save training history."""
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4))
+    plt.figure(figsize=(12, 5))
     
-    # Plot loss
-    ax1.plot(history['train_loss'], label='Train Loss')
-    ax1.plot(history['val_loss'], label='Val Loss')
-    ax1.set_xlabel('Epoch')
-    ax1.set_ylabel('Loss')
-    ax1.set_title('Training and Validation Loss')
-    ax1.legend()
-    ax1.grid(True)
+    plt.subplot(1, 2, 1)
+    plt.plot(train_losses, label="Train Loss")
+    plt.plot(valid_losses, label="Val Loss")
+    plt.legend()
+    plt.title("Loss Curve")
+    plt.xlabel("Epoch")
+    plt.ylabel("Loss")
+    plt.grid(True)
     
-    # Plot accuracy
-    ax2.plot(history['train_acc'], label='Train Acc')
-    ax2.plot(history['val_acc'], label='Val Acc')
-    ax2.set_xlabel('Epoch')
-    ax2.set_ylabel('Accuracy')
-    ax2.set_title('Training and Validation Accuracy')
-    ax2.legend()
-    ax2.grid(True)
+    plt.subplot(1, 2, 2)
+    plt.plot(train_accs, label="Train Acc")
+    plt.plot(valid_accs, label="Val Acc")
+    plt.legend()
+    plt.title("Accuracy Curve")
+    plt.xlabel("Epoch")
+    plt.ylabel("Accuracy")
+    plt.grid(True)
     
     plt.tight_layout()
     plt.savefig(save_path)
@@ -176,174 +189,166 @@ def train_model():
     """Main training function."""
     
     # Load configuration
-    base_dir = Path(__file__).parent.parent
-    config_path = base_dir / 'config' / 'model_config.json'
-    
-    with open(config_path, 'r') as f:
-        config = json.load(f)
+    config, base_dir = load_config()
     
     print("=" * 60)
-    print("Crop Disease Classifier - Training")
+    print("Crop Disease Classifier - ResNet18 Training")
     print("=" * 60)
     
-    # Training hyperparameters
-    BATCH_SIZE = 16
-    NUM_EPOCHS = 30
-    LEARNING_RATE = 0.001
-    VAL_SPLIT = 0.2
+    # Extract configuration values
+    IMAGE_SIZE = config['model']['input_size'][0]
+    BATCH_SIZE = config['training']['batch_size']
+    EPOCHS = config['training']['epochs']
+    LEARNING_RATE = config['training']['learning_rate']
+    DATA_DIR = base_dir / config['training']['data_dir']
+    
+    mean = config['preprocessing']['mean']
+    std = config['preprocessing']['std']
+    
+    print(f"\nConfiguration:")
+    print(f"  Image Size: {IMAGE_SIZE}x{IMAGE_SIZE}")
+    print(f"  Batch Size: {BATCH_SIZE}")
+    print(f"  Epochs: {EPOCHS}")
+    print(f"  Learning Rate: {LEARNING_RATE}")
+    print(f"  Data Directory: {DATA_DIR}")
     
     # Device configuration
-    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    print(f"\nDevice: {device}")
+    DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"\nUsing device: {DEVICE}")
     
-    # Load dataset
-    print("\nLoading dataset...")
-    dataset_path = base_dir / 'data'
-    #dataset_path = r"C:\Users\nakka\Documents\puneeth folder\PUNEETH WORK\AI & DS\all in one notes\final all in one\internships\infosys\project\dataset\rice\archive"
+    # Model save path
+    MODEL_SAVE_DIR = base_dir / 'models'
+    MODEL_SAVE_DIR.mkdir(exist_ok=True)
+    MODEL_SAVE_PATH = MODEL_SAVE_DIR / 'best_crop_disease_model.pth'
+    print(f"Model will be saved to: {MODEL_SAVE_PATH}")
     
-    # Create ImageTransformer
-    image_transformer = get_image_transformer(config)
+    # Create data transforms
+    train_transforms, valid_test_transforms = get_data_transforms(IMAGE_SIZE, mean, std)
     
-    # Get transforms from ImageTransformer
-    train_transform = image_transformer.get_training_transforms()
-    val_transform = image_transformer.get_inference_transforms()
-    
-    # Create full dataset
-    full_dataset = RiceLeafDataset(dataset_path, transform=train_transform)
-    
-    print(f"Total samples: {len(full_dataset)}")
-    print(f"Classes: {full_dataset.classes}")
-    print(f"Number of classes: {len(full_dataset.classes)}")
-    
-    # Split into train and validation
-    val_size = int(len(full_dataset) * VAL_SPLIT)
-    train_size = len(full_dataset) - val_size
-    
-    train_dataset, val_dataset = random_split(
-        full_dataset, 
-        [train_size, val_size],
-        generator=torch.Generator().manual_seed(42)
+    # Load datasets using ImageFolder
+    print("\nLoading datasets...")
+    train_dataset = datasets.ImageFolder(
+        DATA_DIR / "train",
+        transform=train_transforms
     )
     
-    # Update validation dataset transform
-    val_dataset.dataset.transform = val_transform
+    valid_dataset = datasets.ImageFolder(
+        DATA_DIR / "valid",
+        transform=valid_test_transforms
+    )
     
+    test_dataset = datasets.ImageFolder(
+        DATA_DIR / "test",
+        transform=valid_test_transforms
+    )
+    
+    class_names = train_dataset.classes
+    num_classes = len(class_names)
+    
+    print(f"Classes ({num_classes}): {class_names}")
     print(f"Training samples: {len(train_dataset)}")
-    print(f"Validation samples: {len(val_dataset)}")
+    print(f"Validation samples: {len(valid_dataset)}")
+    print(f"Test samples: {len(test_dataset)}")
     
     # Create data loaders
-    train_loader = DataLoader(
-        train_dataset,
-        batch_size=BATCH_SIZE,
-        shuffle=True,
-        num_workers=2,
-        pin_memory=True if device.type == 'cuda' else False
-    )
+    train_loader = DataLoader(train_dataset, batch_size=BATCH_SIZE, shuffle=True, num_workers=0)
+    valid_loader = DataLoader(valid_dataset, batch_size=BATCH_SIZE, shuffle=False, num_workers=0)
+    test_loader = DataLoader(test_dataset, batch_size=BATCH_SIZE, shuffle=False, num_workers=0)
     
-    val_loader = DataLoader(
-        val_dataset,
-        batch_size=BATCH_SIZE,
-        shuffle=False,
-        num_workers=2,
-        pin_memory=True if device.type == 'cuda' else False
-    )
+    # Create model
+    print("\n" + "-" * 60)
+    model = create_model(num_classes, DEVICE)
     
-    # Initialize model
-    print("\nInitializing model...")
-    num_classes = len(full_dataset.classes)
-    model = CropDiseaseClassifier(num_classes=num_classes)
-    model = model.to(device)
-    
-    print(f"Model parameters: {sum(p.numel() for p in model.parameters()):,}")
-    
-    # Loss function and optimizer
+    # Loss and optimizer (only train the classifier layer)
     criterion = nn.CrossEntropyLoss()
-    optimizer = optim.Adam(model.parameters(), lr=LEARNING_RATE)
-    scheduler = optim.lr_scheduler.ReduceLROnPlateau(
-        optimizer, mode='min', factor=0.5, patience=3
-    )
+    optimizer = optim.Adam(model.fc.parameters(), lr=LEARNING_RATE)
     
     # Training history
-    history = {
-        'train_loss': [],
-        'train_acc': [],
-        'val_loss': [],
-        'val_acc': []
-    }
+    train_losses, valid_losses = [], []
+    train_accs, valid_accs = [], []
     
     best_val_acc = 0.0
-    best_model_path = base_dir / 'models' / 'best_model.pth'
     
     print("\n" + "=" * 60)
-    print("Starting training...")
+    print("Starting Training...")
     print("=" * 60)
     
     start_time = time.time()
     
-    for epoch in range(NUM_EPOCHS):
+    for epoch in range(EPOCHS):
+        print(f"\nEpoch {epoch+1}/{EPOCHS}")
+        print("-" * 30)
+        
         epoch_start = time.time()
         
         # Train
-        train_loss, train_acc = train_epoch(model, train_loader, criterion, optimizer, device)
+        train_loss, train_acc = train_epoch(
+            model, train_loader, criterion, optimizer, DEVICE, len(train_dataset)
+        )
         
         # Validate
-        val_loss, val_acc = validate(model, val_loader, criterion, device)
-        
-        # Update learning rate
-        scheduler.step(val_loss)
-        
-        # Save history
-        history['train_loss'].append(train_loss)
-        history['train_acc'].append(train_acc)
-        history['val_loss'].append(val_loss)
-        history['val_acc'].append(val_acc)
+        val_loss, val_acc = validate(
+            model, valid_loader, criterion, DEVICE, len(valid_dataset)
+        )
         
         epoch_time = time.time() - epoch_start
         
-        # Print progress
-        print(f"\nEpoch [{epoch+1}/{NUM_EPOCHS}] ({epoch_time:.1f}s)")
-        print(f"  Train Loss: {train_loss:.4f} | Train Acc: {train_acc:.4f}")
-        print(f"  Val Loss:   {val_loss:.4f} | Val Acc:   {val_acc:.4f}")
+        # Save history
+        train_losses.append(train_loss)
+        train_accs.append(train_acc)
+        valid_losses.append(val_loss)
+        valid_accs.append(val_acc)
+        
+        print(f"Train Loss: {train_loss:.4f} | Train Acc: {train_acc:.4f}")
+        print(f"Val   Loss: {val_loss:.4f} | Val   Acc: {val_acc:.4f}")
+        print(f"Time: {epoch_time:.1f}s")
         
         # Save best model
         if val_acc > best_val_acc:
             best_val_acc = val_acc
-            torch.save(model.state_dict(), best_model_path)
-            print(f"  ✓ New best model saved! (Val Acc: {val_acc:.4f})")
+            torch.save(model.state_dict(), MODEL_SAVE_PATH)
+            print("✅ Best model saved!")
     
     total_time = time.time() - start_time
     
     print("\n" + "=" * 60)
-    print("Training completed!")
+    print("Training Completed!")
     print("=" * 60)
     print(f"Total training time: {total_time/60:.1f} minutes")
     print(f"Best validation accuracy: {best_val_acc:.4f}")
     
-    # Save final model
+    # Load best model for testing
+    print("\nLoading best model for testing...")
+    model.load_state_dict(torch.load(MODEL_SAVE_PATH, map_location=DEVICE))
+    
+    # Test the model
+    test_model(model, test_loader, class_names, DEVICE)
+    
+    # Also save to the configured model path
     final_model_path = base_dir / config['model']['model_path']
     torch.save(model.state_dict(), final_model_path)
     print(f"\nFinal model saved to: {final_model_path}")
-    print(f"Best model saved to: {best_model_path}")
+    print(f"Best model saved to: {MODEL_SAVE_PATH}")
     
     # Update class names in config
     class_names_path = base_dir / 'config' / 'class_names.json'
-    class_names_data = {'classes': full_dataset.classes}
+    class_names_data = {'classes': class_names}
     with open(class_names_path, 'w') as f:
         json.dump(class_names_data, f, indent=2)
     print(f"Class names updated in: {class_names_path}")
     
-    # Update model config with actual number of classes
-    config['model']['num_classes'] = num_classes
-    with open(config_path, 'w') as f:
-        json.dump(config, f, indent=2)
-    print(f"Model config updated with {num_classes} classes")
-    
     # Plot training history
-    plot_path = base_dir / 'models' / 'training_history.png'
-    plot_training_history(history, plot_path)
+    plot_path = MODEL_SAVE_DIR / 'training_history.png'
+    plot_training_history(train_losses, valid_losses, train_accs, valid_accs, plot_path)
     
     # Save training history as JSON
-    history_path = base_dir / 'models' / 'training_history.json'
+    history = {
+        'train_loss': train_losses,
+        'train_acc': train_accs,
+        'val_loss': valid_losses,
+        'val_acc': valid_accs
+    }
+    history_path = MODEL_SAVE_DIR / 'training_history.json'
     with open(history_path, 'w') as f:
         json.dump(history, f, indent=2)
     print(f"Training history saved to: {history_path}")

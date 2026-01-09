@@ -186,19 +186,26 @@ class DependencyContainer:
             import torch
             from .prediction import TorchModelLoader, DiseasePredictor
             
-            # Load class mapping from config
+            # Load model config
+            with open('config/model_config.json', 'r') as f:
+                model_config = json.load(f)
+            
+            # Load class mapping from config (use ALL classes)
             with open(self.class_config_path, 'r') as f:
                 class_config = json.load(f)
-                # Use first 3 classes (matching model output size)
                 class_mapping = {
-                    i: name for i, name in enumerate(class_config['classes'][:3])
+                    i: name for i, name in enumerate(class_config['classes'])
                 }
             
+            # Get model path and num_classes from config
+            model_path = model_config['model']['model_path']
+            num_classes = model_config['model']['num_classes']
+            
             # Create model loader (SRP - separate concern)
-            device = torch.device("cpu")
+            device = torch.device(model_config['inference']['device'])
             model_loader = TorchModelLoader(
-                model_path=self.model_path,
-                num_classes=len(class_mapping),
+                model_path=model_path,
+                num_classes=num_classes,
                 device=device
             )
             

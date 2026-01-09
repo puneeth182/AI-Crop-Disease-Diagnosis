@@ -83,14 +83,18 @@ class TorchModelLoader(IModelLoader):
             return self._model
             
         try:
-            # Create model instance
-            model = CropDiseaseClassifier(num_classes=self.num_classes)
+            from torchvision import models
+            
+            # Create ResNet18 model (matching training architecture)
+            model = models.resnet18(weights=None)
+            
+            # Replace the final fully connected layer
+            num_features = model.fc.in_features
+            model.fc = nn.Linear(num_features, self.num_classes)
             
             # Load state dict
             state = torch.load(self.model_path, map_location=self.device)
-            
-            # Load weights (strict=False for partial loading)
-            model.load_state_dict(state, strict=False)
+            model.load_state_dict(state)
             
             # Move to device and set to eval mode
             model.to(self.device)
