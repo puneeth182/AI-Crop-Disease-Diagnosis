@@ -18,6 +18,8 @@ __pycache__/
 
 # Project specific folders
 data/
+!data/.gitkeep
+!data/Rice & Crop Disease Management.xlsx
 downloaded_data/
 results/
 test_images/
