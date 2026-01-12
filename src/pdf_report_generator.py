@@ -95,16 +95,123 @@ class PDFReportGenerator:
                 textColor=colors.gray,
                 fontName='Helvetica-Oblique'
             ))
+        
+        # Disease detail style
+        if 'DiseaseDetail' not in self.styles:
+            self.styles.add(ParagraphStyle(
+                name='DiseaseDetail',
+                parent=self.styles['Normal'],
+                fontSize=10,
+                spaceBefore=3,
+                spaceAfter=3,
+                leftIndent=10
+            ))
+        
+        # Disease section header style
+        if 'DiseaseSection' not in self.styles:
+            self.styles.add(ParagraphStyle(
+                name='DiseaseSection',
+                parent=self.styles['Normal'],
+                fontSize=11,
+                spaceBefore=10,
+                spaceAfter=5,
+                textColor=colors.HexColor('#2d5016'),
+                fontName='Helvetica-Bold'
+            ))
+    
+    def _add_disease_details(self, elements: list, disease_info: dict) -> None:
+        """
+        Add disease details section to PDF elements.
+        
+        Args:
+            elements: List of PDF elements to append to
+            disease_info: Dictionary containing disease information
+        """
+        elements.append(Paragraph("Disease Information", self.styles['SectionHeader']))
+        
+        # Check if healthy - show condensed message
+        is_healthy = 'healthy' in disease_info.get('disease', '').lower()
+        
+        if is_healthy:
+            elements.append(Paragraph(
+                "Your crop appears to be healthy! Maintain good agricultural practices.",
+                self.styles['DiseaseDetail']
+            ))
+            elements.append(Spacer(1, 10))
+            return
+        
+        # Causal Organism
+        causal_organism = disease_info.get('causal_organism', 'N/A')
+        if causal_organism and causal_organism != 'N/A':
+            elements.append(Paragraph("Causal Organism:", self.styles['DiseaseSection']))
+            elements.append(Paragraph(str(causal_organism), self.styles['DiseaseDetail']))
+        
+        # Symptoms
+        symptoms = disease_info.get('symptoms', 'N/A')
+        if symptoms and symptoms != 'N/A':
+            elements.append(Paragraph("Symptoms:", self.styles['DiseaseSection']))
+            elements.append(Paragraph(str(symptoms), self.styles['DiseaseDetail']))
+        
+        # Favourable Conditions
+        conditions = disease_info.get('favourable_conditions', 'N/A')
+        if conditions and conditions != 'N/A':
+            elements.append(Paragraph("Favourable Conditions:", self.styles['DiseaseSection']))
+            elements.append(Paragraph(str(conditions), self.styles['DiseaseDetail']))
+        
+        # Occurrence
+        occurrence = disease_info.get('occurrence', 'N/A')
+        if occurrence and occurrence != 'N/A':
+            elements.append(Paragraph("Occurrence & Distribution:", self.styles['DiseaseSection']))
+            elements.append(Paragraph(str(occurrence), self.styles['DiseaseDetail']))
+        
+        elements.append(Spacer(1, 15))
+        
+        # Management Section
+        elements.append(Paragraph("Management Strategies", self.styles['SectionHeader']))
+        
+        # Cultural Practices
+        cultural = disease_info.get('management_cultural', 'N/A')
+        if cultural and cultural != 'N/A':
+            elements.append(Paragraph("Cultural Practices:", self.styles['DiseaseSection']))
+            elements.append(Paragraph(str(cultural), self.styles['DiseaseDetail']))
+        
+        # Host Plant Resistance
+        resistance = disease_info.get('management_resistance', 'N/A')
+        if resistance and resistance != 'N/A':
+            elements.append(Paragraph("Host Plant Resistance:", self.styles['DiseaseSection']))
+            elements.append(Paragraph(str(resistance), self.styles['DiseaseDetail']))
+        
+        # Biological Control
+        biological = disease_info.get('management_biological', 'N/A')
+        if biological and biological != 'N/A':
+            elements.append(Paragraph("Biological Control:", self.styles['DiseaseSection']))
+            elements.append(Paragraph(str(biological), self.styles['DiseaseDetail']))
+        
+        # Chemical & Fertilizers
+        chemical = disease_info.get('management_chemical', 'N/A')
+        if chemical and chemical != 'N/A':
+            elements.append(Paragraph("Chemical & Fertilizers:", self.styles['DiseaseSection']))
+            elements.append(Paragraph(str(chemical), self.styles['DiseaseDetail']))
+        
+        elements.append(Spacer(1, 20))
     
     def generate_report(
         self,
         filename: str,
         disease: str,
         confidence: float,
-        image: Optional[Image.Image] = None
+        image: Optional[Image.Image] = None,
+        disease_info: Optional[dict] = None
     ) -> Tuple[bytes, str]:
         """
         Generate a PDF report for a crop disease diagnosis.
+        
+        Args:
+            filename: Name of the uploaded image file
+            disease: Detected disease name
+            confidence: Confidence score percentage
+            image: Optional PIL image
+            disease_info: Optional disease details from Excel
         
         Returns:
             Tuple[bytes, str]: PDF bytes and filename
@@ -215,6 +322,10 @@ class PDFReportGenerator:
         
         elements.append(Spacer(1, 20))
         
+        # Disease Details Section (from Excel)
+        if disease_info:
+            self._add_disease_details(elements, disease_info)
+        
         # Recommendations
         elements.append(Paragraph("Recommendations", self.styles['SectionHeader']))
         
@@ -262,7 +373,8 @@ class PDFReportGenerator:
 
     def generate_full_history_report(
         self,
-        history: list
+        history: list,
+        disease_info_list: list = None
     ) -> Tuple[bytes, str]:
         """
         Generate a PDF report for the complete prediction history.
@@ -270,6 +382,7 @@ class PDFReportGenerator:
         Args:
             history: List of prediction dictionaries with keys:
                      'image', 'filename', 'disease', 'confidence'
+            disease_info_list: Optional list of disease info dicts (same order as history)
         
         Returns:
             Tuple[bytes, str]: PDF bytes and filename
@@ -404,6 +517,10 @@ class PDFReportGenerator:
                 rl_image = RLImage(img_buffer, width=display_width, height=display_height)
                 rl_image.hAlign = 'LEFT'
                 elements.append(rl_image)
+            
+            # Add disease details if available
+            if disease_info_list and idx <= len(disease_info_list) and disease_info_list[idx-1]:
+                self._add_disease_details(elements, disease_info_list[idx-1])
             
             elements.append(Spacer(1, 15))
             elements.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor('#e2e8f0')))

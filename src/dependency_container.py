@@ -19,6 +19,7 @@ from .auth.password_hasher import BcryptPasswordHasher
 from .auth.session_manager import SessionManager
 from .auth.authentication_manager import AuthenticationManager
 from .upload.upload_handler import create_default_upload_handler
+from .disease_info_provider import DiseaseInfoProvider
 
 
 class DependencyContainer:
@@ -68,6 +69,7 @@ class DependencyContainer:
         self._auth_manager: Optional[AuthenticationManager] = None
         self._predictor = None
         self._upload_handler = None
+        self._disease_info_provider: Optional[DiseaseInfoProvider] = None
         
         # Cached UI presenters
         self._login_presenter = None
@@ -229,6 +231,18 @@ class DependencyContainer:
             self._upload_handler = create_default_upload_handler()
         return self._upload_handler
     
+    def get_disease_info_provider(self) -> DiseaseInfoProvider:
+        """
+        Get disease info provider instance (singleton).
+        
+        Returns:
+            DiseaseInfoProvider: Disease information lookup service
+        """
+        if self._disease_info_provider is None:
+            excel_path = "data/Rice & Crop Disease Management.xlsx"
+            self._disease_info_provider = DiseaseInfoProvider(excel_path)
+        return self._disease_info_provider
+    
     # UI Presenter Factory Methods
     
     def get_login_presenter(self):
@@ -265,6 +279,7 @@ class DependencyContainer:
             auth_manager=self.get_auth_manager(),
             predictor=predictor,
             upload_handler=self.get_upload_handler(),
+            disease_info_provider=self.get_disease_info_provider(),
             model_load_error=model_load_error
         )
     

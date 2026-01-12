@@ -27,6 +27,7 @@ from .errors import (
     log_error
 )
 from .pdf_report_generator import PDFReportGenerator
+from .disease_info_provider import DiseaseInfoProvider
 
 
 class ErrorHandler:
@@ -180,6 +181,7 @@ class DiagnosisPresenter:
         auth_manager: AuthenticationManager,
         predictor: Optional[IPredictor],
         upload_handler: UploadHandler,
+        disease_info_provider: Optional[DiseaseInfoProvider] = None,
         model_load_error: Optional[Exception] = None
     ):
         """
@@ -189,11 +191,13 @@ class DiagnosisPresenter:
             auth_manager: Authentication service
             predictor: Prediction service (None if model failed to load)
             upload_handler: Upload handling service
+            disease_info_provider: Disease information lookup service
             model_load_error: Error from model loading (if any)
         """
         self.auth_manager = auth_manager
         self.predictor = predictor
         self.upload_handler = upload_handler
+        self.disease_info_provider = disease_info_provider
         self.model_load_error = model_load_error
         self.error_handler = ErrorHandler()
     
@@ -307,8 +311,17 @@ class DiagnosisPresenter:
             if len(st.session_state.analysis_history) >= 1:
                 try:
                     pdf_generator = PDFReportGenerator()
+                    
+                    # Collect disease info for all items in history
+                    disease_info_list = []
+                    if self.disease_info_provider:
+                        for item in st.session_state.analysis_history:
+                            disease_info = self.disease_info_provider.get_disease_info(item['disease'])
+                            disease_info_list.append(disease_info)
+                    
                     pdf_bytes, pdf_filename = pdf_generator.generate_full_history_report(
-                        st.session_state.analysis_history
+                        st.session_state.analysis_history,
+                        disease_info_list=disease_info_list if disease_info_list else None
                     )
                     st.download_button(
                         label="📥 Full History PDF",
@@ -380,11 +393,18 @@ class DiagnosisPresenter:
             
             try:
                 pdf_generator = PDFReportGenerator()
+                
+                # Get disease info for this prediction
+                disease_info = None
+                if self.disease_info_provider:
+                    disease_info = self.disease_info_provider.get_disease_info(item['disease'])
+                
                 pdf_bytes, pdf_filename = pdf_generator.generate_report(
                     filename=item['filename'],
                     disease=item['disease'],
                     confidence=item['confidence'],
-                    image=item['image']
+                    image=item['image'],
+                    disease_info=disease_info
                 )
                 
                 # Single button for download (generates PDF on-the-fly)
@@ -399,7 +419,79 @@ class DiagnosisPresenter:
             except Exception as e:
                 st.error(f"Error preparing PDF: {str(e)}")
         
+        # Display disease details from Excel
+        self._display_disease_details(item['disease'])
+        
         st.markdown("<br>", unsafe_allow_html=True)
+    
+    def _display_disease_details(self, disease_name: str) -> None:
+        """
+        Display comprehensive disease information from Excel.
+        
+        Args:
+            disease_name: The predicted disease name
+        """
+        if self.disease_info_provider is None:
+            return
+        
+        disease_info = self.disease_info_provider.get_disease_info(disease_name)
+        
+        if disease_info is None:
+            st.warning(f"ℹ️ Detailed information not available for '{disease_name}'")
+            return
+        
+        # Check if it's a healthy leaf
+        if self.disease_info_provider.is_healthy(disease_name):
+            st.success("🎉 **Great news!** Your crop appears to be healthy.")
+            with st.expander("🌱 Tips for Maintaining Healthy Crops", expanded=False):
+                st.markdown(f"""
+**Cultural Practices:**
+{disease_info.get('management_cultural', 'N/A')}
+
+**Recommended Practices:**
+{disease_info.get('management_resistance', 'N/A')}
+                """)
+            return
+        
+        st.markdown("---")
+        st.markdown("#### 📋 Disease Details")
+        
+        # Disease Overview Section
+        with st.expander("🔬 Disease Overview", expanded=True):
+            col_a, col_b = st.columns(2)
+            with col_a:
+                st.markdown(f"**🦠 Causal Organism:**")
+                st.info(disease_info.get('causal_organism', 'N/A'))
+            with col_b:
+                st.markdown(f"**🌡️ Favourable Conditions:**")
+                st.info(disease_info.get('favourable_conditions', 'N/A'))
+            
+            st.markdown(f"**🩺 Symptoms:**")
+            st.warning(disease_info.get('symptoms', 'N/A'))
+        
+        # Occurrence Section
+        with st.expander("🌍 Occurrence & Distribution", expanded=False):
+            st.markdown(disease_info.get('occurrence', 'N/A'))
+        
+        # Management Recommendations Section
+        with st.expander("🌱 Management Recommendations", expanded=True):
+            tabs = st.tabs(["🌾 Cultural", "🛡️ Resistance", "🌿 Biological", "🧪 Chemical"])
+            
+            with tabs[0]:
+                st.markdown("**Cultural Practices:**")
+                st.markdown(disease_info.get('management_cultural', 'N/A'))
+            
+            with tabs[1]:
+                st.markdown("**Host Plant Resistance:**")
+                st.markdown(disease_info.get('management_resistance', 'N/A'))
+            
+            with tabs[2]:
+                st.markdown("**Biological Control:**")
+                st.markdown(disease_info.get('management_biological', 'N/A'))
+            
+            with tabs[3]:
+                st.markdown("**Chemical & Fertilizers:**")
+                st.markdown(disease_info.get('management_chemical', 'N/A'))
     
     def _render_chatbot(self) -> None:
         """
